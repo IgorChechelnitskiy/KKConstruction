@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { galleryOrigins, type GalleryPhoto } from '../content/galleryTypes';
+import { galleryOrigins, isGalleryVideo, maxGalleryVideoBytes, type GalleryPhoto } from '../content/galleryTypes';
 
 async function galleryRequest(operation?: Record<string, unknown>): Promise<GalleryPhoto[]> {
   const response = await fetch('/admin/gallery', operation ? {
@@ -8,6 +8,52 @@ async function galleryRequest(operation?: Record<string, unknown>): Promise<Gall
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(operation),
   } : undefined);
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error);
+  return result;
+}
+
+function captureVideoPoster(file: File): Promise<Blob | null> {
+  const video = document.createElement('video');
+  const url = URL.createObjectURL(file);
+  return new Promise(resolve => {
+    let finished = false;
+    const finish = (poster: Blob | null) => {
+      if (finished) return;
+      finished = true;
+      window.clearTimeout(timeout);
+      URL.revokeObjectURL(url);
+      video.removeAttribute('src');
+      video.load();
+      resolve(poster);
+    };
+    const timeout = window.setTimeout(() => finish(null), 4000);
+    video.preload = 'auto';
+    video.muted = true;
+    video.addEventListener('error', () => finish(null), { once: true });
+    video.addEventListener('loadeddata', () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.min(video.videoWidth, 480);
+      canvas.height = Math.round(canvas.width * video.videoHeight / video.videoWidth);
+      const context = canvas.getContext('2d');
+      if (!context || !canvas.width || !canvas.height) return finish(null);
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob(finish, 'image/jpeg', .78);
+    }, { once: true });
+    video.src = url;
+  });
+}
+
+async function sendVideo(file: File): Promise<GalleryPhoto[]> {
+  const poster = await captureVideoPoster(file);
+  const response = await fetch('/admin/gallery/video', {
+    method: 'POST',
+    headers: {
+      'Content-Type': /\.webm$/i.test(file.name) ? 'video/webm' : 'video/mp4',
+      'X-Gallery-Poster-Size': String(poster?.size ?? 0),
+    },
+    body: poster ? new Blob([poster, file]) : file,
+  });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error);
   return result;
@@ -22,8 +68,10 @@ function encodeImage(image: File) {
   });
 }
 
-function OriginOptions() {
-  return Object.entries(galleryOrigins).map(([value, label]) => <option key={value} value={value}>{label}</option>);
+function OriginOptions({ file }: { file: string }) {
+  return Object.entries(galleryOrigins).map(([value, label]) => (
+    <option key={value} value={value}>{value === 'photo' && isGalleryVideo(file) ? 'Video' : label}</option>
+  ));
 }
 
 function GalleryEditor() {
@@ -52,12 +100,12 @@ function GalleryEditor() {
     void galleryRequest().then(setPhotos).catch(failure => setError(failure.message));
   }, []);
 
-  async function save(operation: () => Record<string, unknown> | Promise<Record<string, unknown>>, success: string) {
+  async function save(request: () => Promise<GalleryPhoto[]>, success: string) {
     setBusy(true);
     setMessage('');
     setError('');
     try {
-      setPhotos(await galleryRequest(await operation()));
+      setPhotos(await request());
       setMessage(success);
       return true;
     } catch (failure) {
@@ -72,10 +120,21 @@ function GalleryEditor() {
     event.preventDefault();
     const form = event.currentTarget;
     if (!selectedImages.length) return;
-    const saved = await save(async () => ({
-      action: 'add',
-      images: await Promise.all(selectedImages.map(encodeImage)),
-    }), 'Bilder hinzugef\u00fcgt.');
+    const saved = await save(async () => {
+      if (!selectedImages.some(file => isGalleryVideo(file.name))) {
+        return galleryRequest({ action: 'add', images: await Promise.all(selectedImages.map(encodeImage)) });
+      }
+      let gallery: GalleryPhoto[] = [];
+      // Each saved item is prepended by the server.
+      for (const file of [...selectedImages].reverse()) {
+        gallery = isGalleryVideo(file.name)
+          ? await sendVideo(file)
+          : await galleryRequest({ action: 'add', image: await encodeImage(file) });
+        setPhotos(gallery);
+        setSelectedImages(files => files.filter(selected => selected !== file));
+      }
+      return gallery;
+    }, 'Dateien hinzugefügt.');
     if (saved) {
       form.reset();
       setSelectedImages([]);
@@ -85,12 +144,12 @@ function GalleryEditor() {
   function edit(event: SubmitEvent<HTMLFormElement>, file: string) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    void save(() => ({ action: 'edit', file, alt: fields.get('alt'), origin: fields.get('origin') }), 'Bilddaten gespeichert.');
+    void save(() => galleryRequest({ action: 'edit', file, alt: fields.get('alt'), origin: fields.get('origin') }), 'Bilddaten gespeichert.');
   }
 
   return (
     <main className="wrap section legal-page gallery-editor">
-      <a className="privacy-link" href="/#visualisierungen">Öffentliche Galerie ansehen</a>
+      <a className="button gallery-editor-back" href="/"><span aria-hidden="true" />Zur Startseite</a>
       <h1>Galerie bearbeiten</h1>
       <p>Die Änderungen werden in diesem Projekt gespeichert.</p>
       {message && <div className="form-toast form-toast-success">
@@ -101,18 +160,23 @@ function GalleryEditor() {
       <form className="form-card gallery-upload" onSubmit={upload}>
         <fieldset disabled={busy || !photos}>
           <legend className="gallery-upload-heading">
-            <span>Bilder hinzufügen</span>
-            <span id="gallery-upload-help">Bis zu 5 Bilder (JPEG, PNG oder WebP, je max. 5 MB)</span>
+            <span>Dateien hinzufügen</span>
+            <span id="gallery-upload-help">Bis zu 5 Dateien. Bilder: JPEG, PNG oder WebP (5 MB). Videos: MP4 oder WebM (100 MB).</span>
           </legend>
           <label className="gallery-upload-file">
-            {selectedImages.length > 0 && <span aria-hidden="true">Bilder auswählen</span>}
-            <input type="file" aria-label="Bilder auswählen" aria-describedby="gallery-upload-help"
-              accept="image/jpeg,image/png,image/webp" multiple onChange={event => {
+            {selectedImages.length > 0 && <span aria-hidden="true">Dateien auswählen</span>}
+            <input type="file" aria-label="Dateien auswählen" aria-describedby="gallery-upload-help"
+              accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,.mp4,.webm" multiple onChange={event => {
               const files = Array.from(event.currentTarget.files ?? []);
               event.currentTarget.value = '';
               if (files.length === 0) return;
-              if (selectedImages.length + files.length > 5 || files.some(file => file.size > 5 * 1024 * 1024)) {
-                setError('Bitte w\u00e4hlen Sie bis zu 5 Bilder mit jeweils maximal 5 MB aus.');
+              if (selectedImages.length + files.length > 5) {
+                setError('Bitte wählen Sie höchstens 5 Dateien aus.');
+                return;
+              }
+              const oversized = files.find(file => file.size > (isGalleryVideo(file.name) ? maxGalleryVideoBytes : 5 * 1024 * 1024));
+              if (oversized) {
+                setError(isGalleryVideo(oversized.name) ? 'Videos dürfen höchstens 100 MB groß sein.' : 'Bilder dürfen höchstens 5 MB groß sein.');
                 return;
               }
               setError('');
@@ -123,7 +187,9 @@ function GalleryEditor() {
             <ul className="gallery-upload-previews">
               {selectedImages.map((image, index) => (
                 <li key={index}>
-                  {previewUrls[index] && <img className="gallery-upload-preview" src={previewUrls[index]} alt={image.name} />}
+                  {previewUrls[index] && (isGalleryVideo(image.name)
+                    ? <video className="gallery-upload-preview" src={previewUrls[index]} controls playsInline preload="metadata" aria-label={image.name} />
+                    : <img className="gallery-upload-preview" src={previewUrls[index]} alt={image.name} />)}
                   <button className="gallery-preview-remove" type="button" aria-label={image.name + ' entfernen'}
                     onClick={() => setSelectedImages(images => images.filter((_, position) => position !== index))}>
                     ×
@@ -132,23 +198,25 @@ function GalleryEditor() {
               ))}
             </ul>
           )}
-          <button className="button" disabled={!selectedImages.length}>Bilder hinzufügen</button>
+          <button className="button" disabled={!selectedImages.length}>Dateien hochladen</button>
         </fieldset>
       </form>
       <h2>Bilder in der Galerie</h2>
       {photos?.length === 0 && <p>Die Galerie ist leer.</p>}
       <ol className="gallery-editor-list">
-        {photos?.map(({ file, alt, origin }, index) => (
+        {photos?.map(({ file, alt, origin, poster }, index) => (
           <li key={file}>
-            <img src={`/images/${file}`} alt={alt} loading="lazy" />
+            {isGalleryVideo(file) && !poster ? (
+              <video className="gallery-video-thumbnail" src={`/images/${file}#t=0.1`} preload="auto" muted playsInline aria-label={alt} />
+            ) : <img src={`/images/${poster ?? file}`} alt={alt} loading="lazy" />}
             <form className="form-card" onSubmit={event => edit(event, file)}>
               <fieldset disabled={busy}>
                 <label>Alternativtext<input name="alt" defaultValue={alt} maxLength={200} required /></label>
-                <label>Bildherkunft<select name="origin" defaultValue={origin}><OriginOptions /></select></label>
+                <label>Bildherkunft<select name="origin" defaultValue={origin}><OriginOptions file={file} /></select></label>
                 <div className="gallery-editor-actions">
                   <button type="submit">Speichern</button>
-                  <button type="button" disabled={index === 0} onClick={() => void save(() => ({ action: 'move', file, direction: -1 }), 'Reihenfolge gespeichert.')}>Nach oben</button>
-                  <button type="button" disabled={index === photos.length - 1} onClick={() => void save(() => ({ action: 'move', file, direction: 1 }), 'Reihenfolge gespeichert.')}>Nach unten</button>
+                  <button type="button" disabled={index === 0} onClick={() => void save(() => galleryRequest({ action: 'move', file, direction: -1 }), 'Reihenfolge gespeichert.')}>Nach oben</button>
+                  <button type="button" disabled={index === photos.length - 1} onClick={() => void save(() => galleryRequest({ action: 'move', file, direction: 1 }), 'Reihenfolge gespeichert.')}>Nach unten</button>
                   <button type="button" onClick={() => {
                     setPhotoToDelete({ file, alt, origin });
                     deleteDialog.current?.showModal();
@@ -173,14 +241,14 @@ function GalleryEditor() {
           onClick={() => deleteDialog.current?.close()}>×</button>
         <h2 id="gallery-delete-title">Bild entfernen?</h2>
         <p id="gallery-delete-description">Das Bild wird aus der Galerie entfernt.</p>
-        {photoToDelete && <img src={`/images/${photoToDelete.file}`} alt={photoToDelete.alt} />}
+        {photoToDelete && !isGalleryVideo(photoToDelete.file) && <img src={`/images/${photoToDelete.file}`} alt={photoToDelete.alt} />}
         <div className="gallery-editor-actions">
           <button type="button" autoFocus onClick={() => deleteDialog.current?.close()}>Abbrechen</button>
           <button className="gallery-delete-confirm" type="button" onClick={() => {
             if (!photoToDelete) return;
             const { file } = photoToDelete;
             deleteDialog.current?.close();
-            void save(() => ({ action: 'remove', file }), 'Bild aus der Galerie entfernt.');
+            void save(() => galleryRequest({ action: 'remove', file }), 'Datei aus der Galerie entfernt.');
           }}>Bild entfernen</button>
         </div>
       </dialog>

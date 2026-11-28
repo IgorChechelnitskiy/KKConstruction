@@ -22,11 +22,17 @@ function checkPhone(input: HTMLInputElement) {
   return { error: '', number: parsed.number };
 }
 
-function InquiryFields({ disabled }: { disabled: boolean }) {
+function InquiryFields({ disabled, onReadyChange }: { disabled: boolean; onReadyChange?: (ready: boolean) => void }) {
   const [country, setCountry] = useState<PhoneCountry>('DE');
   const CountryFlag = phoneFlags[country];
   const currentCountry = phoneCountries.find(option => option.code === country);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const hasErrors = Object.values(errors).some(Boolean);
+  const [requiredFieldsFilled, setRequiredFieldsFilled] = useState(false);
+
+  useEffect(() => {
+    onReadyChange?.(requiredFieldsFilled && !hasErrors);
+  }, [requiredFieldsFilled, hasErrors, onReadyChange]);
 
   function updateError(target: EventTarget, onlyWhenInvalid = false) {
     if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement)) return;
@@ -52,7 +58,12 @@ function InquiryFields({ disabled }: { disabled: boolean }) {
   }
 
   return (
-    <fieldset disabled={disabled} onBlur={event => updateError(event.target)} onChange={event => updateError(event.target, true)}>
+    <fieldset disabled={disabled} onBlur={event => updateError(event.target)} onChange={event => {
+      updateError(event.target, true);
+      const required = event.currentTarget.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input[required], textarea[required]');
+      setRequiredFieldsFilled(Array.from(required).every(field => field.value.trim().length > 0));
+    }}
+      onInvalid={event => updateError(event.target)}>
       <legend className="sr-only">Projektanfrage</legend>
       <div className="form-row">
         <div className="form-field">
@@ -157,6 +168,7 @@ function InquiryToast({ message, onDismiss, tone = 'success' }: {
 }
 
 function ConnectedForm({ formId }: { formId: string }) {
+  const [ready, setReady] = useState(false);
   const [state, submit, reset] = useForm(formId);
   const [toastDismissed, setToastDismissed] = useState(false);
   const [errorToastDismissed, setErrorToastDismissed] = useState(false);
@@ -179,7 +191,7 @@ function ConnectedForm({ formId }: { formId: string }) {
   return (
     <form className="form-card" onSubmit={handleSubmit} aria-busy={state.submitting}>
       <div hidden><label>Website<input name="_gotcha" tabIndex={-1} autoComplete="off" /></label></div>
-      <InquiryFields disabled={state.submitting} />
+      <InquiryFields disabled={state.submitting} onReadyChange={setReady} />
       {state.errors && (
         <div className="form-error" role="alert">
           <p>Ihre Anfrage konnte nicht gesendet werden. Bitte prüfen Sie Ihre Angaben und versuchen Sie es erneut.</p>
@@ -192,7 +204,7 @@ function ConnectedForm({ formId }: { formId: string }) {
         <InquiryToast tone="error" message="Ihre Anfrage konnte nicht gesendet werden."
           onDismiss={() => setErrorToastDismissed(true)} />
       )}
-      <button className="button" disabled={state.submitting}>
+      <button className="button" disabled={state.submitting || !ready}>
         {state.submitting ? 'Wird gesendet…' : 'Angebot anfordern'}
       </button>
     </form>
@@ -200,6 +212,7 @@ function ConnectedForm({ formId }: { formId: string }) {
 }
 
 function TestForm() {
+  const [ready, setReady] = useState(false);
   const [sent, setSent] = useState(false);
   const [formVersion, setFormVersion] = useState(0);
 
@@ -213,8 +226,8 @@ function TestForm() {
   return (
     <form className="form-card" onSubmit={handleSubmit}>
       <p className="form-note">Testmodus: Es werden keine E-Mails versendet.</p>
-      <InquiryFields key={formVersion} disabled={false} />
-      <button className="button">Testanfrage senden</button>
+      <InquiryFields key={formVersion} disabled={false} onReadyChange={setReady} />
+      <button className="button" disabled={!ready}>Testanfrage senden</button>
       {sent && <InquiryToast message="Testanfrage erfolgreich. Es wurde keine E-Mail versendet." onDismiss={() => setSent(false)} />}
     </form>
   );

@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
 import { TLSSocket } from 'node:tls';
 import type { Plugin } from 'vite';
-import { galleryOrigins, type GalleryPhoto } from './src/content/galleryTypes';
+import { galleryOrigins, isGalleryVideo, maxGalleryVideoBytes, type GalleryPhoto } from './src/content/galleryTypes';
 
 const galleryFile = resolve('src/content/gallery.json');
 const uploads = resolve('public/images/gallery');
@@ -89,7 +90,7 @@ function applyOperation(operation: Record<string, unknown>) {
     mkdirSync(uploads, { recursive: true });
     const written: string[] = [];
     try {
-      for (const { bytes, filename, destination } of pending) {
+      for (const { bytes, destination } of pending) {
         writeFileSync(destination, bytes, { flag: 'wx' });
         written.push(destination);
       }
@@ -124,15 +125,83 @@ function sendJson(response: ServerResponse, status: number, value: unknown) {
   response.end(JSON.stringify(value));
 }
 
-async function handleRequest(request: IncomingMessage, response: ServerResponse) {
+async function readVideo(request: IncomingMessage, temporary: string, poster: Buffer) {
+  const handle = await open(temporary, 'wx+');
+  const header = Buffer.alloc(12);
+  let posterOffset = 0;
+  let size = 0;
   try {
-    if (request.method === 'GET') return sendJson(response, 200, readGallery());
+    for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+      const posterBytes = Math.min(poster.length - posterOffset, chunk.length);
+      chunk.copy(poster, posterOffset, 0, posterBytes);
+      posterOffset += posterBytes;
+      const videoBytes = chunk.subarray(posterBytes);
+      size += videoBytes.length;
+      if (size > maxGalleryVideoBytes) throw new RequestError('Das Video darf höchstens 100 MB groß sein.', 413);
+      await handle.writeFile(videoBytes);
+    }
+    await handle.read(header, 0, header.length, 0);
+  } finally {
+    await handle.close();
+  }
+  const contentType = request.headers['content-type'];
+  const mp4 = contentType === 'video/mp4' && header.toString('ascii', 4, 8) === 'ftyp';
+  const webm = contentType === 'video/webm' && header.readUInt32BE(0) === 0x1a45dfa3;
+  if (size < header.length || (!mp4 && !webm)) throw new RequestError('Bitte wählen Sie ein MP4- oder WebM-Video.');
+  return mp4 ? 'mp4' : 'webm';
+}
+
+async function uploadVideo(request: IncomingMessage) {
+  const posterSize = Number(request.headers['x-gallery-poster-size'] ?? 0);
+  if (!Number.isInteger(posterSize) || posterSize < 0 || posterSize > maxImageBytes) {
+    throw new RequestError('Ungültige Vorschaugröße.');
+  }
+  if (Number(request.headers['content-length']) > maxGalleryVideoBytes + posterSize) {
+    throw new RequestError('Das Video darf höchstens 100 MB groß sein.', 413);
+  }
+  const id = randomUUID();
+  const temporary = resolve('src/content', `.${id}.upload`);
+  const poster = Buffer.alloc(posterSize);
+  const uncommitted = [temporary];
+  let committed = false;
+  try {
+    const extension = await readVideo(request, temporary, poster);
+    const filename = `${id}.${extension}`;
+    mkdirSync(uploads, { recursive: true });
+    const destination = resolve(uploads, filename);
+    renameSync(temporary, destination);
+    uncommitted.push(destination);
+    const photos = readGallery();
+    const entry: GalleryPhoto = { file: `gallery/${filename}`, alt: 'Galerievideo', origin: 'photo' };
+    if (posterSize > 0) {
+      const posterName = `${id}-poster.${imageExtension(poster)}`;
+      const target = resolve(uploads, posterName);
+      writeFileSync(target, poster, { flag: 'wx' });
+      uncommitted.push(target);
+      entry.poster = `gallery/${posterName}`;
+    }
+    photos.unshift(entry);
+    writeGallery(photos);
+    committed = true;
+    return photos;
+  } finally {
+    if (!committed) {
+      for (const path of uncommitted) rmSync(path, { force: true });
+    }
+  }
+}
+
+async function handleRequest(request: IncomingMessage, response: ServerResponse, isVideoUpload: boolean) {
+  try {
+    if (request.method === 'GET' && !isVideoUpload) return sendJson(response, 200, readGallery());
     if (request.method !== 'POST') return sendJson(response, 405, { error: 'Methode nicht erlaubt.' });
     const scheme = request.socket instanceof TLSSocket ? 'https:' : 'http:';
     if (request.headers.origin !== scheme + '//' + request.headers.host) {
       return sendJson(response, 403, { error: 'Nur Anfragen von der lokalen Admin-Seite sind erlaubt.' });
     }
-    sendJson(response, 200, applyOperation(await readOperation(request)));
+    sendJson(response, 200, isVideoUpload
+      ? await uploadVideo(request)
+      : applyOperation(await readOperation(request)));
   } catch (error) {
     if (error instanceof RequestError) return sendJson(response, error.status, { error: error.message });
     console.error('Local gallery editor:', error);
@@ -163,8 +232,10 @@ export function galleryAdmin(): Plugin {
         if (!localHost.test(request.headers.host ?? '') || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote ?? '')) {
           return sendJson(response, 403, { error: 'Die Galerieverwaltung ist nur lokal verfügbar.' });
         }
-        if (path === '/admin/gallery') return void handleRequest(request, response);
-        if (path === '/admin') {
+        if (path === '/admin/gallery' || path === '/admin/gallery/video') {
+          return void handleRequest(request, response, path === '/admin/gallery/video');
+        }
+        if (path === '/admin' || path === '/admin/login' || path === '/admin/login/') {
           response.writeHead(302, { Location: '/admin/' });
           return response.end();
         }
@@ -175,9 +246,16 @@ export function galleryAdmin(): Plugin {
       const marker = '<!-- gallery-photos -->';
       if (!html.includes(marker)) return html;
       const photos = readGallery();
-      const markup = photos.map(({ file, alt, origin }) => {
-        if (!imagePath.test(file)) throw new Error(`Unsupported gallery image path: ${file}`);
-        return `<figure><img src="${escapeHtml(base)}images/${file}" alt="${escapeHtml(alt)}" loading="lazy" /><figcaption class="gallery-photo-origin">${galleryOrigins[origin]}</figcaption></figure>`;
+      const markup = photos.map(({ file, alt, origin, poster }) => {
+        const video = isGalleryVideo(file);
+        if (!(video ? /^(?:gallery\/)?[\w-]+\.(?:mp4|webm)$/i.test(file) : imagePath.test(file)) ||
+          (poster && !imagePath.test(poster))) throw new Error(`Unsupported gallery media path: ${file}`);
+        const src = `${escapeHtml(base)}images/${file}`;
+        if (video) {
+          const posterAttribute = poster ? ` poster="${escapeHtml(base)}images/${poster}"` : '';
+          return `<figure><video class="gallery-video-thumbnail" src="${src}"${posterAttribute} aria-label="${escapeHtml(alt)}" controls playsinline preload="metadata"></video><figcaption>${galleryOrigins[origin]}</figcaption></figure>`;
+        }
+        return `<figure><img src="${src}" alt="${escapeHtml(alt)}" loading="lazy" /><figcaption class="gallery-photo-origin">${galleryOrigins[origin]}</figcaption></figure>`;
       }).join('\n');
       return html.replace(marker, () => markup || '<p>Derzeit sind keine Visualisierungen verfügbar.</p>');
     },

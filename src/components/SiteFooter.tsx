@@ -56,7 +56,7 @@ export function SiteFooter() {
             const { label, url } = socialLinks[platform];
             const props = { className: 'footer-social', 'data-platform': platform, 'aria-label': label, title: label };
             return url.trim()
-              ? <a key={platform} {...props} href={url.trim()}>{socialIcons[platform]}</a>
+              ? <a key={platform} {...props} href={url.trim()} target="_blank" rel="noopener noreferrer">{socialIcons[platform]}</a>
               : <span key={platform} {...props} role="img">{socialIcons[platform]}</span>;
           })}
         </div>

@@ -1,5 +1,22 @@
 [
   {
+    "file": "gallery/1ec7be73-09f5-4ab6-95d4-52ba49493704.mp4",
+    "poster": "gallery/1ec7be73-09f5-4ab6-95d4-52ba49493704-poster.webp",
+    "alt": "Galerievideo",
+    "origin": "photo"
+  },
+  {
+    "file": "gallery/b2a68c7b-a23a-4566-a357-13e6d113926f.jpg",
+    "alt": "Galeriefoto",
+    "origin": "photo"
+  },
+  {
+    "file": "gallery-demo.mp4",
+    "poster": "project-villa.webp",
+    "alt": "Testvideo: Kamerafahrt auf eine beleuchtete Villa",
+    "origin": "generated"
+  },
+  {
     "file": "gallery/cde2b6e1-1e5a-41c8-ab46-462f9d8ca822.jpg",
     "alt": "Galeriefoto",
     "origin": "photo"

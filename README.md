@@ -12,7 +12,9 @@
 
 ## Local photo editor
 
-Start `npm run dev` and open `http://localhost:5173/admin/` (use the port shown by Vite). Add JPEG, PNG, or WebP files up to 5 MB, edit the alt text and provenance, reorder entries, or remove them from the gallery. Uploads are stored in `public/images/gallery/`. Removing an entry keeps the image file on disk. Commit the JSON and new image files to publish them through the normal build and deploy workflow.
+To add an MP4 or WebM to the public gallery, place it in `public/images/` and add an entry to `src/content/gallery.json` with its filename, description (`alt`), and `origin`. An optional `poster` points to a JPEG, PNG, or WebP thumbnail in the same asset directory. Without a poster, the browser attempts to show an early video frame.
+
+Start `npm run dev` and open `http://localhost:5173/admin/editor/` (use the port shown by Vite). Add JPEG, PNG, or WebP files up to 5 MB, edit the alt text and provenance, reorder entries, or remove them from the gallery. Uploads are stored in `public/images/gallery/`. Removing an entry keeps the image file on disk. Commit the JSON and new image files to publish them through the normal build and deploy workflow.
 
 The editor and its write endpoint are available only in the local development server. A hosted editor needs authenticated access and persistent storage or Git-backed publishing.
 
