@@ -2,15 +2,40 @@ import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { galleryOrigins, isGalleryVideo, maxGalleryVideoBytes, type GalleryPhoto } from '../content/galleryTypes';
 
+const hosted = import.meta.env.PROD;
+const galleryEndpoint = hosted ? '/api/admin/gallery' : '/admin/gallery';
+const mediaUrl = (file: string) => hosted ? `/api/gallery/media/${encodeURIComponent(file)}` : `/images/${file}`;
+
+async function checkResponse(response: Response) {
+  if (response.ok && (response.status === 204 || response.headers.get('Content-Type')?.includes('application/json'))) return;
+  const result = await response.json().catch(() => null);
+  throw new Error(result?.error ?? 'Die Galerie-Anfrage ist fehlgeschlagen. Melden Sie sich gegebenenfalls erneut an.');
+}
+
 async function galleryRequest(operation?: Record<string, unknown>): Promise<GalleryPhoto[]> {
-  const response = await fetch('/admin/gallery', operation ? {
+  const response = await fetch(galleryEndpoint, operation ? {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(operation),
   } : undefined);
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
-  return result;
+  await checkResponse(response);
+  return response.json();
+}
+
+async function uploadHostedMedia(file: File, video: boolean) {
+  const contentType = video ? (/\.webm$/i.test(file.name) ? 'video/webm' : 'video/mp4') : file.type;
+  const response = await fetch(`${galleryEndpoint}/${video ? 'video' : 'image'}`, {
+    method: 'POST', headers: { 'Content-Type': contentType }, body: file,
+  });
+  await checkResponse(response);
+  return (await response.json() as { file: string }).file;
+}
+
+async function uploadHostedPoster(file: string, poster: Blob) {
+  const response = await fetch(`${galleryEndpoint}/poster?file=${encodeURIComponent(file)}`, {
+    method: 'POST', headers: { 'Content-Type': poster.type }, body: poster,
+  });
+  await checkResponse(response);
 }
 
 function captureVideoPoster(file: File): Promise<Blob | null> {
@@ -121,6 +146,27 @@ function GalleryEditor() {
     const form = event.currentTarget;
     if (!selectedImages.length) return;
     const saved = await save(async () => {
+      if (hosted) {
+        let gallery = photos ?? [];
+        let posterFailed = false;
+        for (const file of [...selectedImages].reverse()) {
+          const video = isGalleryVideo(file.name);
+          const poster = video ? await captureVideoPoster(file) : null;
+          const key = await uploadHostedMedia(file, video);
+          setSelectedImages(files => files.filter(selected => selected !== file));
+          if (poster) {
+            try {
+              await uploadHostedPoster(key, poster);
+            } catch {
+              posterFailed = true;
+            }
+          }
+          gallery = await galleryRequest();
+          setPhotos(gallery);
+        }
+        if (posterFailed) setError('Mindestens eine Videovorschau konnte nicht gespeichert werden.');
+        return gallery;
+      }
       if (!selectedImages.some(file => isGalleryVideo(file.name))) {
         return galleryRequest({ action: 'add', images: await Promise.all(selectedImages.map(encodeImage)) });
       }
@@ -151,7 +197,7 @@ function GalleryEditor() {
     <main className="wrap section legal-page gallery-editor">
       <a className="button gallery-editor-back" href="/"><span aria-hidden="true" />Zur Startseite</a>
       <h1>Galerie bearbeiten</h1>
-      <p>Die Änderungen werden in diesem Projekt gespeichert.</p>
+      <p>{hosted ? 'Die Änderungen werden direkt in der Online-Galerie gespeichert.' : 'Die Änderungen werden in diesem Projekt gespeichert.'}</p>
       {message && <div className="form-toast form-toast-success">
         <p role="status">{message}</p>
         <button type="button" aria-label="Meldung schließen" onClick={() => setMessage('')}>×</button>
@@ -207,8 +253,8 @@ function GalleryEditor() {
         {photos?.map(({ file, alt, origin, poster }, index) => (
           <li key={file}>
             {isGalleryVideo(file) && !poster ? (
-              <video className="gallery-video-thumbnail" src={`/images/${file}#t=0.1`} preload="auto" muted playsInline aria-label={alt} />
-            ) : <img src={`/images/${poster ?? file}`} alt={alt} loading="lazy" />}
+              <video className="gallery-video-thumbnail" src={mediaUrl(file) + '#t=0.1'} preload="auto" muted playsInline aria-label={alt} />
+            ) : <img src={mediaUrl(poster ?? file)} alt={alt} loading="lazy" />}
             <form className="form-card" onSubmit={event => edit(event, file)}>
               <fieldset disabled={busy}>
                 <label>Alternativtext<input name="alt" defaultValue={alt} maxLength={200} required /></label>
@@ -241,7 +287,7 @@ function GalleryEditor() {
           onClick={() => deleteDialog.current?.close()}>×</button>
         <h2 id="gallery-delete-title">Bild entfernen?</h2>
         <p id="gallery-delete-description">Das Bild wird aus der Galerie entfernt.</p>
-        {photoToDelete && !isGalleryVideo(photoToDelete.file) && <img src={`/images/${photoToDelete.file}`} alt={photoToDelete.alt} />}
+        {photoToDelete && !isGalleryVideo(photoToDelete.file) && <img src={mediaUrl(photoToDelete.file)} alt={photoToDelete.alt} />}
         <div className="gallery-editor-actions">
           <button type="button" autoFocus onClick={() => deleteDialog.current?.close()}>Abbrechen</button>
           <button className="gallery-delete-confirm" type="button" onClick={() => {

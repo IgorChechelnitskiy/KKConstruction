@@ -16,7 +16,39 @@ To add an MP4 or WebM to the public gallery, place it in `public/images/` and ad
 
 Start `npm run dev` and open `http://localhost:5173/admin/editor/` (use the port shown by Vite). Add JPEG, PNG, or WebP files up to 5 MB, edit the alt text and provenance, reorder entries, or remove them from the gallery. Uploads are stored in `public/images/gallery/`. Removing an entry keeps the image file on disk. Commit the JSON and new image files to publish them through the normal build and deploy workflow.
 
-The editor and its write endpoint are available only in the local development server. A hosted editor needs authenticated access and persistent storage or Git-backed publishing.
+The Vite editor writes to the source files. The hosted editor described below writes to Cloudflare storage.
+
+## Local Cloudflare foundation
+
+With Node.js 22.12 or newer, run these commands from the project directory:
+
+```sh
+npm run build
+npm run cloudflare:migrate
+npm run cloudflare:import
+npm run cloudflare:dev
+```
+
+Open the URL printed by Wrangler. The React gallery reads the ordered list from D1 through `GET /api/gallery`. Images, posters, and videos are served from R2 through `/api/gallery/media/`, with byte ranges for video seeking. The bundled gallery remains available for static hosting, API failures, and the no-JavaScript view.
+
+The import reads `src/content/gallery.json` and the referenced files under `public/images/`. Rerunning it refreshes matching entries and media files without creating duplicates. It keeps entries that are absent from the JSON. `wrangler.local.jsonc` uses a placeholder database ID and local development resources. Production deployment requires real resource bindings and Access-protected admin routes.
+
+## Cloudflare Access for the hosted editor
+
+In Cloudflare Zero Trust, create one **Self-hosted** Access application on the hostname that will serve the editor. Add the four paths `/admin`, `/admin/*`, `/api/admin`, and `/api/admin/*` to that application. Create an **Allow** policy with the approved admin email addresses. Use the same application for both admin route groups so they share an audience tag. The homepage, `/api/gallery`, and its media routes remain public.
+
+Set these runtime variables on the deployed Worker:
+
+- `ACCESS_TEAM_DOMAIN` is the full team URL, such as `https://your-team.cloudflareaccess.com`.
+- `ACCESS_AUD` is the application’s **Application Audience (AUD) Tag** from its settings.
+
+Carry over the `assets.run_worker_first` patterns from `wrangler.local.jsonc` so the Worker checks Access before serving admin assets. The Worker verifies Access JWTs against the configured issuer and audience. With the Access variables missing, Wrangler blocks admin routes, while the separate Vite editor stays available for local development.
+
+After signing in through Access, open `/admin/` on the Worker hostname. The editor supports selection of up to five photos or videos in one batch, metadata editing, reordering, and deletion. A batch uploads each file separately. Videos up to 100 MB stream to R2. The editor sends a generated poster separately when the browser can capture one. If a file fails, previously completed uploads stay saved. D1 stores the published list and order. Deletion removes the gallery reference and attempts to delete unreferenced R2 objects. Failed R2 deletions are logged, and unreferenced objects are excluded from the public media API.
+
+Run the JSON import to seed a fresh database. Once the hosted editor becomes the source of truth, rerunning the import can restore entries previously removed in the editor. The bundled gallery used for static hosting, an API outage, or the no-JavaScript view remains a build-time snapshot.
+
+[Cloudflare Access for Workers](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) · [Access JWT validation](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/)
 
 ## Launch acceptance
 

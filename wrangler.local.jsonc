@@ -1,0 +1,26 @@
+{
+  "name": "kk-construction-local",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-28",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/admin", "/admin/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "GALLERY_DB",
+      "database_name": "kk-construction-gallery-local",
+      "database_id": "00000000-0000-4000-8000-000000000001",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "GALLERY_MEDIA",
+      "bucket_name": "kk-construction-gallery-local"
+    }
+  ]
+}

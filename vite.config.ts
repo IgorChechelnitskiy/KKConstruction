@@ -12,7 +12,12 @@ export default defineConfig(({ mode }) => {
   return {
     build: {
       rollupOptions: {
-        input: { home: 'index.html', impressum: 'impressum/index.html', datenschutz: 'datenschutz/index.html' },
+        input: {
+          home: 'index.html',
+          impressum: 'impressum/index.html',
+          datenschutz: 'datenschutz/index.html',
+          admin: 'admin/editor/index.html',
+        },
         output: { manualChunks: { swiper: ['swiper/react', 'swiper/modules'] } },
       },
     },
