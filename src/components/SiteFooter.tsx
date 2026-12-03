@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { socialLinks } from '../config/socialLinks';
 import { sectionIds } from '../content/landingPage';
 import { BrandMark } from './BrandMark';
@@ -33,7 +34,18 @@ const socialIcons = {
 
 const platforms = ['instagram', 'facebook', 'whatsapp'] as const;
 
+const touchDevice = '(hover: none) and (pointer: coarse)';
+const prefersAppLinks = () => window.matchMedia(touchDevice).matches;
+
+function subscribeToTouchDevice(update: () => void) {
+  const media = window.matchMedia(touchDevice);
+  media.addEventListener('change', update);
+  return () => media.removeEventListener('change', update);
+}
+
 export function SiteFooter() {
+  const appLinks = useSyncExternalStore(subscribeToTouchDevice, prefersAppLinks);
+
   return (
     <footer className="site-footer" lang="de">
       <div className="footer-inner">
@@ -55,8 +67,9 @@ export function SiteFooter() {
           {platforms.map(platform => {
             const { label, url } = socialLinks[platform];
             const props = { className: 'footer-social', 'data-platform': platform, 'aria-label': label, title: label };
+            const target = appLinks && (platform === 'instagram' || platform === 'whatsapp') ? '_self' : '_blank';
             return url.trim()
-              ? <a key={platform} {...props} href={url.trim()} target="_blank" rel="noopener noreferrer">{socialIcons[platform]}</a>
+              ? <a key={platform} {...props} href={url.trim()} target={target} rel="noopener noreferrer">{socialIcons[platform]}</a>
               : <span key={platform} {...props} role="img">{socialIcons[platform]}</span>;
           })}
         </div>
