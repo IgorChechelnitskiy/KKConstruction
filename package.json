@@ -9,6 +9,8 @@
     "preview": "vite preview",
     "cloudflare:migrate": "wrangler d1 migrations apply GALLERY_DB --local --config wrangler.local.jsonc",
     "cloudflare:import": "node scripts/import-gallery.mjs",
+    "cloudflare:staging:migrate": "wrangler d1 migrations apply GALLERY_DB --remote --config wrangler.staging.jsonc",
+    "cloudflare:staging:import": "node scripts/import-gallery.mjs --staging",
     "cloudflare:dev": "wrangler dev --local --config wrangler.local.jsonc"
   },
   "dependencies": {

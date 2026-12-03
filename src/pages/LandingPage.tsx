@@ -81,9 +81,9 @@ export function LandingPage() {
                   <svg aria-hidden="true"><use href={`${projectImage('contact-icons.svg')}#phone`} /></svg>
                   <span>+49 157 735 653 28</span>
                 </a>
-                <a href="mailto:info@kk-construction.de">
+                <a href="mailto:contact@kkconstruction.de">
                   <svg aria-hidden="true"><use href={`${projectImage('contact-icons.svg')}#mail`} /></svg>
-                  <span>info@kk-construction.de</span>
+                  <span>contact@kkconstruction.de</span>
                 </a>
                 <div>
                   <svg aria-hidden="true"><use href={`${projectImage('contact-icons.svg')}#location`} /></svg>

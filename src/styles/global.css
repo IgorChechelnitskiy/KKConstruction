@@ -321,6 +321,20 @@ h2 { font-size: clamp(1.5rem, 2.3vw, 2.85rem); text-transform: uppercase; }
 .gallery-preview-remove:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .gallery-upload-preview { display: block; width: 100%; height: 110px; object-fit: contain; border-radius: 7px; background: #111315; }
 .gallery-upload .button { margin-top: 2px; grid-column: 1 / -1; }
+.gallery-upload-progress { grid-column: 1 / -1; display: grid; gap: 7px; margin-top: 6px; }
+.gallery-upload-progress-label { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: .8125rem; }
+.gallery-upload-progress-label span:last-child[aria-hidden] { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.gallery-upload-progress progress { display: block; width: 100%; height: 8px; accent-color: var(--accent); }
+.gallery-upload-progress progress[value] {
+  appearance: none;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: #292c30;
+}
+.gallery-upload-progress progress[value]::-webkit-progress-bar { background: #292c30; }
+.gallery-upload-progress progress[value]::-webkit-progress-value { border-radius: 999px; background: var(--accent); }
+.gallery-upload-progress progress[value]::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .gallery-upload-heading span + span { display: block; color: var(--muted); font-size: .875rem; font-weight: 400; }
 @media (min-width: 980px) {
   .gallery-upload-heading { width: 100%; display: flex; align-items: baseline; justify-content: center; gap: 12px; }

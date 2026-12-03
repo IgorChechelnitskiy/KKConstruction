@@ -33,6 +33,17 @@ Open the URL printed by Wrangler. The React gallery reads the ordered list from 
 
 The import reads `src/content/gallery.json` and the referenced files under `public/images/`. Rerunning it refreshes matching entries and media files without creating duplicates. It keeps entries that are absent from the JSON. `wrangler.local.jsonc` uses a placeholder database ID and local development resources. Production deployment requires real resource bindings and Access-protected admin routes.
 
+## Cloudflare staging
+
+`wrangler.staging.jsonc` binds the Worker to the staging D1 database and R2 bucket. After signing in with Wrangler, prepare a fresh staging database with:
+
+```sh
+npm run cloudflare:staging:migrate
+npm run cloudflare:staging:import
+```
+
+These commands write to the remote staging resources. Use the import to seed staging before editing its gallery through the admin page.
+
 ## Cloudflare Access for the hosted editor
 
 In Cloudflare Zero Trust, create one **Self-hosted** Access application on the hostname that will serve the editor. Add the four paths `/admin`, `/admin/*`, `/api/admin`, and `/api/admin/*` to that application. Create an **Allow** policy with the approved admin email addresses. Use the same application for both admin route groups so they share an audience tag. The homepage, `/api/gallery`, and its media routes remain public.

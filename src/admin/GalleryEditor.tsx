@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { galleryOrigins, isGalleryVideo, maxGalleryVideoBytes, type GalleryPhoto } from '../content/galleryTypes';
+import { uploadRequest, type ReportUploadProgress } from './uploadRequest';
 
 const hosted = import.meta.env.PROD;
 const galleryEndpoint = hosted ? '/api/admin/gallery' : '/admin/gallery';
@@ -22,13 +23,12 @@ async function galleryRequest(operation?: Record<string, unknown>): Promise<Gall
   return response.json();
 }
 
-async function uploadHostedMedia(file: File, video: boolean) {
+async function uploadHostedMedia(file: File, video: boolean, report: ReportUploadProgress) {
   const contentType = video ? (/\.webm$/i.test(file.name) ? 'video/webm' : 'video/mp4') : file.type;
-  const response = await fetch(`${galleryEndpoint}/${video ? 'video' : 'image'}`, {
-    method: 'POST', headers: { 'Content-Type': contentType }, body: file,
-  });
-  await checkResponse(response);
-  return (await response.json() as { file: string }).file;
+  const { file: key } = await uploadRequest<{ file: string }>(
+    `${galleryEndpoint}/${video ? 'video' : 'image'}`, file, { 'Content-Type': contentType }, report,
+  );
+  return key;
 }
 
 async function uploadHostedPoster(file: string, poster: Blob) {
@@ -69,19 +69,18 @@ function captureVideoPoster(file: File): Promise<Blob | null> {
   });
 }
 
-async function sendVideo(file: File): Promise<GalleryPhoto[]> {
+async function sendVideo(file: File, report: ReportUploadProgress): Promise<GalleryPhoto[]> {
   const poster = await captureVideoPoster(file);
-  const response = await fetch('/admin/gallery/video', {
-    method: 'POST',
-    headers: {
-      'Content-Type': /\.webm$/i.test(file.name) ? 'video/webm' : 'video/mp4',
-      'X-Gallery-Poster-Size': String(poster?.size ?? 0),
-    },
-    body: poster ? new Blob([poster, file]) : file,
-  });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
-  return result;
+  return uploadRequest('/admin/gallery/video', poster ? new Blob([poster, file]) : file, {
+    'Content-Type': /\.webm$/i.test(file.name) ? 'video/webm' : 'video/mp4',
+    'X-Gallery-Poster-Size': String(poster?.size ?? 0),
+  }, report);
+}
+
+function uploadLocalImages(images: string[], report: ReportUploadProgress) {
+  return uploadRequest<GalleryPhoto[]>(galleryEndpoint, JSON.stringify({ action: 'add', images }), {
+    'Content-Type': 'application/json',
+  }, report);
 }
 
 function encodeImage(image: File) {
@@ -106,6 +105,7 @@ function GalleryEditor() {
   const [error, setError] = useState('');
   const [selectedImages, setSelectedImages] = useState<File[]>([]);
   const [previewUrls, setPreviewUrls] = useState<string[]>([]);
+  const [uploadProgress, setUploadProgress] = useState<{ label: string; percent?: number }>();
   const deleteDialog = useRef<HTMLDialogElement>(null);
   const [photoToDelete, setPhotoToDelete] = useState<GalleryPhoto>();
 
@@ -145,14 +145,22 @@ function GalleryEditor() {
     event.preventDefault();
     const form = event.currentTarget;
     if (!selectedImages.length) return;
+    const total = selectedImages.length;
+    function trackUpload(label: string): ReportUploadProgress {
+      setUploadProgress({ label });
+      return percent => setUploadProgress({ label, percent });
+    }
+
+    const queue = [...selectedImages].reverse().entries();
     const saved = await save(async () => {
       if (hosted) {
         let gallery = photos ?? [];
         let posterFailed = false;
-        for (const file of [...selectedImages].reverse()) {
+        for (const [index, file] of queue) {
+          const report = trackUpload(`Datei ${index + 1} von ${total}`);
           const video = isGalleryVideo(file.name);
           const poster = video ? await captureVideoPoster(file) : null;
-          const key = await uploadHostedMedia(file, video);
+          const key = await uploadHostedMedia(file, video, report);
           setSelectedImages(files => files.filter(selected => selected !== file));
           if (poster) {
             try {
@@ -168,19 +176,22 @@ function GalleryEditor() {
         return gallery;
       }
       if (!selectedImages.some(file => isGalleryVideo(file.name))) {
-        return galleryRequest({ action: 'add', images: await Promise.all(selectedImages.map(encodeImage)) });
+        const report = trackUpload(`Dateien: ${total}`);
+        return uploadLocalImages(await Promise.all(selectedImages.map(encodeImage)), report);
       }
       let gallery: GalleryPhoto[] = [];
       // Each saved item is prepended by the server.
-      for (const file of [...selectedImages].reverse()) {
+      for (const [index, file] of queue) {
+        const report = trackUpload(`Datei ${index + 1} von ${total}`);
         gallery = isGalleryVideo(file.name)
-          ? await sendVideo(file)
-          : await galleryRequest({ action: 'add', image: await encodeImage(file) });
+          ? await sendVideo(file, report)
+          : await uploadLocalImages([await encodeImage(file)], report);
         setPhotos(gallery);
         setSelectedImages(files => files.filter(selected => selected !== file));
       }
       return gallery;
     }, 'Dateien hinzugefügt.');
+    setUploadProgress(undefined);
     if (saved) {
       form.reset();
       setSelectedImages([]);
@@ -245,6 +256,17 @@ function GalleryEditor() {
             </ul>
           )}
           <button className="button" disabled={!selectedImages.length}>Dateien hochladen</button>
+          {uploadProgress && (
+            <div className="gallery-upload-progress">
+              <div className="gallery-upload-progress-label">
+                <span role="status">{uploadProgress.label} · {uploadProgress.percent === undefined
+                  ? 'Wird vorbereitet …'
+                  : uploadProgress.percent === 100 ? 'Wird gespeichert …' : 'Wird hochgeladen …'}</span>
+                {uploadProgress.percent !== undefined && <span aria-hidden="true">{uploadProgress.percent} %</span>}
+              </div>
+              <progress max={100} value={uploadProgress.percent} aria-label={`Uploadfortschritt: ${uploadProgress.label}`} />
+            </div>
+          )}
         </fieldset>
       </form>
       <h2>Bilder in der Galerie</h2>

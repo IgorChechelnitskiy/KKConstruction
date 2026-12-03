@@ -6,7 +6,10 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const entries = JSON.parse(readFileSync(join(root, 'src/content/gallery.json'), 'utf8'));
-const configPath = 'wrangler.local.jsonc';
+const args = process.argv.slice(2);
+const staging = args.length === 1 && args[0] === '--staging';
+if (args.length && !staging) throw new Error('Usage: node scripts/import-gallery.mjs [--staging]');
+const configPath = staging ? 'wrangler.staging.jsonc' : 'wrangler.local.jsonc';
 const config = JSON.parse(readFileSync(join(root, configPath), 'utf8'));
 const bucket = config.r2_buckets.find(entry => entry.binding === 'GALLERY_MEDIA').bucket_name;
 const contentTypes = new Map([
@@ -29,7 +32,7 @@ function addUpload(key) {
 
 function wrangler(...args) {
   execFileSync(process.execPath, [
-    join(root, 'node_modules/wrangler/bin/wrangler.js'), ...args, '--local', '--config', configPath,
+    join(root, 'node_modules/wrangler/bin/wrangler.js'), ...args, staging ? '--remote' : '--local', '--config', configPath,
   ], { cwd: root, stdio: 'inherit' });
 }
 
@@ -66,4 +69,4 @@ if (rows.length) {
   }
 }
 
-console.log(`Imported ${rows.length} gallery entries and ${uploads.size} files locally.`);
+console.log(`Imported ${rows.length} gallery entries and ${uploads.size} files ${staging ? 'into staging' : 'locally'}.`);
