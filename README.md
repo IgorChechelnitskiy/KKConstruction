@@ -44,6 +44,12 @@ npm run cloudflare:staging:import
 
 These commands write to the remote staging resources. Use the import to seed staging before editing its gallery through the admin page.
 
+## Cloudflare production
+
+`wrangler.production.jsonc` binds the Worker to the separate production D1 database and R2 bucket. Prepare the new database with `npm run cloudflare:production:migrate` and seed it once with `npm run cloudflare:production:import`.
+
+Build with `VITE_SITE_URL=https://kkconstruction.de/` and the verified Formspree endpoint, then deploy with `npx wrangler deploy --config wrangler.production.jsonc`. The production Worker serves `kkconstruction.de` via a Worker Route on the proxied apex DNS records and uses a separate Cloudflare Access application for the admin routes. Keep the IONOS mail records in Cloudflare DNS.
+
 ## Cloudflare Access for the hosted editor
 
 In Cloudflare Zero Trust, create one **Self-hosted** Access application on the hostname that will serve the editor. Add the four paths `/admin`, `/admin/*`, `/api/admin`, and `/api/admin/*` to that application. Create an **Allow** policy with the approved admin email addresses. Use the same application for both admin route groups so they share an audience tag. The homepage, `/api/gallery`, and its media routes remain public.

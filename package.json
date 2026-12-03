@@ -11,6 +11,8 @@
     "cloudflare:import": "node scripts/import-gallery.mjs",
     "cloudflare:staging:migrate": "wrangler d1 migrations apply GALLERY_DB --remote --config wrangler.staging.jsonc",
     "cloudflare:staging:import": "node scripts/import-gallery.mjs --staging",
+    "cloudflare:production:migrate": "wrangler d1 migrations apply GALLERY_DB --remote --config wrangler.production.jsonc",
+    "cloudflare:production:import": "node scripts/import-gallery.mjs --production",
     "cloudflare:dev": "wrangler dev --local --config wrangler.local.jsonc"
   },
   "dependencies": {

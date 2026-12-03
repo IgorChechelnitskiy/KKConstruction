@@ -77,9 +77,9 @@ export function LandingPage() {
               <h2 id="contact-title">Lassen Sie uns Ihr Projekt verwirklichen</h2>
               <p className="section-intro">Erzählen Sie uns von Ihrem Vorhaben – wir melden uns mit einem unverbindlichen Angebot.</p>
               <div className="contact-details">
-                <a href="tel:+4915773565328">
+                <a href="tel:+4917666697889">
                   <svg aria-hidden="true"><use href={`${projectImage('contact-icons.svg')}#phone`} /></svg>
-                  <span>+49 157 735 653 28</span>
+                  <span>+49 176 66697889</span>
                 </a>
                 <a href="mailto:contact@kkconstruction.de">
                   <svg aria-hidden="true"><use href={`${projectImage('contact-icons.svg')}#mail`} /></svg>
